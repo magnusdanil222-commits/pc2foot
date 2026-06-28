@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Game+ Penalty Shootout PRO</title>
+    <style>
+        body { margin: 0; background: #0b2f1d; overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; }
+        canvas { background: #2e7d32; box-shadow: 0 0 20px rgba(0,0,0,0.5); touch-action: none; }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        canvas.width = 400; 
+        canvas.height = 650;
+
+        // Загрузка изображений (спрайтов)
+        const playerImg = new Image();
+        playerImg.src = 'player.png'; // Твоя картинка игрока
+
+        const goalieImg = new Image();
+        goalieImg.src = 'goalie.png'; // Твоя картинка вратаря
+
+        const ballImg = new Image();
+        ballImg.src = 'ball.png'; // Твоя картинка мяча
+
+        // Игровые объекты
+        let score = 0;
+        let attempts = 3;
+        let gameState = "aiming"; // aiming, flying, goal, saved, gameover
+
+        let player = { x: 40, y: 460, width: 90, height: 160 };
+        let ball = { x: 200, y: 560, radius: 15, vx: 0, vy: 0, originalX: 200, originalY: 560, size: 30 };
+        let goalie = { x: 150, y: 110, width: 100, height: 110, speed: 4, dir: 1 };
+        
+        const goal = { x: 40, y: 110, width: 320, height: 110 };
+
+        let touchStart = { x: 0, y: 0, time: 0 };
+        let touchCurrent = { x: 0, y: 0 };
+        let isTouching = false;
+
+        // Обработка тач-событий (свайп)
+        canvas.addEventListener('touchstart', (e) => {
+            if (gameState !== "aiming") return;
+            const rect = canvas.getBoundingClientRect();
+            touchStart.x = e.touches[0].clientX - rect.left;
+            touchStart.y = e.touches[0].clientY - rect.top;
+            touchStart.time = Date.now();
+            touchCurrent.x = touchStart.x;
+            touchCurrent.y = touchStart.y;
+            isTouching = true;
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (!isTouching || gameState !== "aiming") return;
+            const rect = canvas.getBoundingClientRect();
+            touchCurrent.x = e.touches[0].clientX - rect.left;
+            touchCurrent.y = e.touches[0].clientY - rect.top;
+        });
+
+        canvas.addEventListener('touchend', (e) => {
+            if (!isTouching || gameState !== "aiming") return;
+            isTouching = false;
+
+            const rect = canvas.getBoundingClientRect();
+            let endX = e.changedTouches[0].clientX - rect.left;
+            let endY = e.changedTouches[0].clientY - rect.top;
+            let duration = Date.now() - touchStart.time;
+
+            if (duration === 0) duration = 1;
+
+            let swipeX = endX - touchStart.x;
+            let swipeY = endY - touchStart.y;
+
+            // Расчет силы от скорости проведения пальцем
+            let speedMultiplier = Math.min(Math.max(160 / duration, 1.8), 5);
+
+            if (swipeY < -30) { 
+                ball.vx = (swipeX / 10) * speedMultiplier;
+                ball.vy = (swipeY / 10) * speedMultiplier;
+                gameState = "flying";
+            }
+        });
+
+        function drawField() {
+            // Газон (имитация трибун сверху и поля снизу)
+            ctx.fillStyle = "#1e4620"; 
+            ctx.fillRect(0, 0, canvas.width, 110); // Фон за воротами
+            
+            ctx.fillStyle = "#388e3c"; // Сам газон
+            ctx.fillRect(0, 110, canvas.width, canvas.height - 110);
+
+            // Разметка поля
+            ctx.strokeStyle = "rgba(255,255,255,0.5)";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(20, 110, 360, 200); 
+
+            // Сетка ворот (узор)
+            ctx.strokeStyle = "rgba(255,255,255,0.25)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            for(let i = goal.x; i <= goal.x + goal.width; i += 12) {
+                ctx.moveTo(i, goal.y); ctx.lineTo(i, goal.y + goal.height);
+            }
+            for(let j = goal.y; j <= goal.y + goal.height; j += 12) {
+                ctx.moveTo(goal.x, j); ctx.lineTo(goal.x + goal.width, j);
+            }
+            ctx.stroke();
+
+            // Белая штанга ворот поверх сетки
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+            ctx.moveTo(goal.x, goal.y + goal.height);
+            ctx.lineTo(goal.x, goal.y);
+            ctx.lineTo(goal.x + goal.width, goal.y);
+            ctx.lineTo(goal.x + goal.width, goal.y + goal.height);
+            ctx.stroke();
+        }
+
+        function drawAim() {
+            if (!isTouching || gameState !== "aiming") return;
+
+            let dx = touchCurrent.x - touchStart.x;
+            let dy = touchCurrent.y - touchStart.y;
+
+            if (dy < 0) {
+                let targetX = ball.x + (dx * 1.6);
+                let targetY = ball.y + (dy * 1.6);
+
+                targetY = Math.max(goal.y, Math.min(targetY, goal.y + goal.height));
+
+                // Красный пунктирный круг прицела
+                ctx.strokeStyle = "#ff2222";
+                ctx.lineWidth = 4;
+                ctx.setLineDash([8, 6]);
+                ctx.beginPath();
+                ctx.arc(targetX, targetY, 35, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.setLineDash([]); 
+
+                // Желтая звезда (или круг-центр) в середине прицела
+                ctx.fillStyle = "#ffeb3b";
+                ctx.shadowColor = "#ffeb3b";
+                ctx.shadowBlur = 10;
+                ctx.beginPath();
+                ctx.arc(targetX, targetY, 10, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0; // Сброс свечения
+            }
+        }
+
+        function updateMechanics() {
+            // Вратарь ходит туда-сюда
+            if (gameState === "aiming" || gameState === "flying") {
+                goalie.x += goalie.speed * goalie.dir;
+                if (goalie.x < goal.x - 10 || goalie.x + goalie.width > goal.x + goal.width + 10) {
+                    goalie.dir *= -1;
+                }
+            }
+
+            if (gameState === "flying") {
+                ball.x += ball.vx;
+                ball.y += ball.vy;
+
+                // Уменьшаем мяч в размере по мере удаления к воротам (эффект 3D перспективы)
+                if (ball.size > 18) ball.size -= 0.3;
+
+                // Проверка сейва
+                if (ball.x >= goalie.x && ball.x <= goalie.x + goalie.width &&
+                    ball.y >= goalie.y && ball.y <= goalie.y + goalie.height) {
+                    gameState = "saved";
+                    attempts--;
+                    setTimeout(resetRound, 1500);
+                }
+                // Проверка гола
+                else if (ball.y <= goal.y + 15) {
+                    if (ball.x >= goal.x && ball.x <= goal.x + goal.width && ball.y >= goal.y) {
+                        gameState = "goal";
+                        score += 10;
+                        setTimeout(resetRound, 1500);
+                    } else {
+                        gameState = "saved";
+                        attempts--;
+                        setTimeout(resetRound, 1500);
+                    }
+                }
+            }
+        }
+
+        function resetRound() {
+            if (attempts <= 0) {
+                gameState = "gameover";
+            } else {
+                ball.x = ball.originalX;
+                ball.y = ball.originalY;
+                ball.vx = 0;
+                ball.vy = 0;
+                ball.size = 30;
+                gameState = "aiming";
+            }
+        }
+
+        function drawUI() {
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 22px sans-serif";
+            ctx.fillText("Счёт: " + score, 20, 45);
+
+            ctx.fillText("Попытки: ", 230, 45);
+            for(let i = 0; i < attempts; i++) {
+                ctx.beginPath();
+                ctx.arc(335 + (i * 20), 38, 8, 0, Math.PI * 2);
+                ctx.fillStyle = "#ffffff";
+                ctx.fill();
+            }
+
+            if (gameState === "goal") {
+                ctx.fillStyle = "#4caf50";
+                ctx.font = "bold 45px sans-serif";
+                ctx.fillText("ГОЛ!", 145, 340);
+            } else if (gameState === "saved") {
+                ctx.fillStyle = "#f44336";
+                ctx.font = "bold 45px sans-serif";
+                ctx.fillText("ПРОМАХ!", 105, 340);
+            } else if (gameState === "gameover") {
+                ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "#ffffff";
+                ctx.font = "bold 32px sans-serif";
+                ctx.fillText("ИГРА ОКОНЧЕНА", 70, 300);
+                ctx.font = "22px sans-serif";
+                ctx.fillText("Ваш результат: " + score, 115, 350);
+            }
+        }
+
+        function gameLoop() {
+            drawField();
+            
+            // ОТРИСОВКА КАРТИНКИ ВРАТАРЯ
+            ctx.drawImage(goalieImg, goalie.x, goalie.y, goalie.width, goalie.height);
+
+            // ОТРИСОВКА КАРТИНКИ ИГРОКА
+            ctx.drawImage(playerImg, player.x, player.y, player.width, player.height);
+            
+            drawAim();
+            
+            // ОТРИСОВКА КАРТИНКИ МЯЧА (с эффектом уменьшения вдали)
+            ctx.drawImage(ballImg, ball.x - ball.size/2, ball.y - ball.size/2, ball.size, ball.size);
+
+            updateMechanics();
+            drawUI();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Запуск игры после того, как загрузится первая картинка
+        playerImg.onload = () => {
+            gameLoop();
+        };
+    </script>
+</body>
+</html>
